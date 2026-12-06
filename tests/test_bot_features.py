@@ -708,9 +708,15 @@ def _location_setup(tmp_path, monkeypatch, places=(), events=()):
     message = NS(reply_text=reply_text, reply_photo=nothing, reply_document=nothing, reply_media_group=nothing,
                  text="", chat=NS(send_action=_noop))
 
-    def share(lat=45.0, lon=5.0, age=datetime.timedelta(), edited=False):
+    ids = []
+
+    def share(lat=45.0, lon=5.0, age=datetime.timedelta(), edited=False, message_id=None):
         at = datetime.datetime.now(datetime.UTC) - age
-        msg = NS(**vars(message), location=NS(latitude=lat, longitude=lon), date=at, edit_date=at if edited else None)
+        if message_id is None:
+            message_id = ids[-1] if edited else len(ids) + 1
+        ids.append(message_id)
+        msg = NS(**vars(message), location=NS(latitude=lat, longitude=lon), date=at, edit_date=at if edited else None,
+                 message_id=message_id)
         asyncio.run(b.on_location(NS(effective_message=msg, message=None if edited else msg,
                                      edited_message=msg if edited else None, effective_chat=NS(id=42)), None))
 
@@ -769,9 +775,20 @@ def test_a_late_button_does_not_use_an_expired_location(tmp_path, monkeypatch, d
     b, _, t = _location_setup(tmp_path, monkeypatch)
     t.share()
     t.click("🛣️ Route")
-    b._position = (45.0, 5.0, datetime.datetime.now(datetime.UTC) - info.POSITION_TTL * 2)
+    b._position = (45.0, 5.0, datetime.datetime.now(datetime.UTC) - info.POSITION_TTL * 2, 1)
     t.click("10 km")
     assert not dora.requests and b.sent[-1][0].startswith("Je pars d'où")
+
+
+def test_an_older_live_location_and_an_abandoned_request_are_ignored(tmp_path, monkeypatch, dora):
+    b, _, t = _location_setup(tmp_path, monkeypatch, places=[("Maison", 48.8, 2.3)])
+    t.command("on_new_route", "ici", "8", "route")
+    t.command("on_routes", "maison")                                   # abandonne la demande qui attendait
+    t.share(45.0, 5.0, message_id=10)                                  # direct
+    t.share(46.0, 6.0, message_id=11)                                  # puis un point choisi
+    t.share(45.1, 5.1, edited=True, message_id=10)
+    assert b._position[:2] == (46.0, 6.0)
+    assert len(dora.requests) == 1 and t.replies[-1][0].startswith("Tu veux courir sur quoi")
 
 
 # --- Journal alimentaire fiable (#44) -------------------------------------------

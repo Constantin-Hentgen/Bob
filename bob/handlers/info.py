@@ -94,8 +94,8 @@ class InfoMixin:
     def _route_asks(self) -> dict:
         return self.__dict__.setdefault("_route_asks_store", {})
 
-    def _recent_position(self) -> tuple[float, float, datetime.datetime] | None:
-        """Dernière position partagée (lat, lon, quand) si elle est encore fraîche. Gardée en mémoire vive seulement :
+    def _recent_position(self) -> tuple[float, float, datetime.datetime, int] | None:
+        """Dernière position partagée (lat, lon, quand, id du message) si elle est encore fraîche. Gardée en mémoire vive seulement :
         ni fichier, ni souvenirs, ni journaux."""
         position = self.__dict__.get("_position")
         if position and datetime.datetime.now(datetime.UTC) - position[2] > POSITION_TTL:
@@ -110,8 +110,8 @@ class InfoMixin:
             return
         at = message.edit_date or message.date
         previous = self.__dict__.get("_position")
-        if not previous or at >= previous[2]:
-            self._position = (message.location.latitude, message.location.longitude, at)
+        if not previous or message.message_id >= previous[3]:   # un direct plus ancien n'écrase pas un point envoyé après
+            self._position = (message.location.latitude, message.location.longitude, at, message.message_id)
         if update.edited_message is not None:
             return
         pending = self.__dict__.pop("_awaiting_position", None)
@@ -141,6 +141,7 @@ class InfoMixin:
         `ask_missing` : demander par boutons ce qui manque (par défaut pour /newroute seulement)."""
         ask_missing = never_done if ask_missing is None else ask_missing
         if not filled:
+            self.__dict__.pop("_awaiting_position", None)   # une nouvelle demande remplace celle qui attendait
             if not ask.place and not ask.query and self._recent_position():
                 ask.here = True
             now = datetime.datetime.now(TZ)
