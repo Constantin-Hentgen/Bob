@@ -57,3 +57,13 @@ def test_session_distance_from_description_or_duration_and_pace():
     assert commands.session_km({"summary": "🏃 Footing 45 min", "description": "allure 7:00-7:30/km"}) == 6.2
     assert commands.session_km({"summary": "🏃 Footing 39 min", "description": "Échauffement 15 min"}) == 6.0
     assert commands.session_km({"summary": "🏃 Fractionné", "description": "Échauffement 15 min"}) is None
+
+
+def test_here_words_ask_for_the_shared_location_and_skip_the_session_place():
+    for args in (["ici"], ["depuis", "ma", "position"], ["from", "here"], ["d'ici"]):
+        ask = commands.parse_route_args(args, PLACES)
+        assert ask.here and not ask.query and ask.place is None
+    run = {"summary": "🏃 Footing 5 km", "location": "travail"}
+    ask = commands.fill_from_session(commands.RouteAsk(here=True), PLACES, [run])
+    assert (ask.place, ask.query, ask.km) == (None, "", 5.0)
+    assert commands.fill_from_session(commands.RouteAsk(here=True, km=8.0), PLACES, [run]).session is None

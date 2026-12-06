@@ -1,4 +1,4 @@
-"""Telegram : messages (texte et vocaux), commandes, boutons, détection de nouveaux runs avec débrief et ressenti.
+"""Telegram : messages (texte, vocaux et positions), commandes, boutons, détection de nouveaux runs avec débrief et ressenti.
 Bob n'écrit jamais le premier hors débrief de run."""
 import asyncio
 import contextlib
@@ -271,6 +271,7 @@ def build_bot() -> CoachBot:
         app.add_handler(CommandHandler([name, *aliases], handlers[name]))
     app.add_handler(CallbackQueryHandler(bot.on_button))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, bot.on_voice))
+    app.add_handler(MessageHandler(filters.LOCATION & ~filters.VENUE, bot.on_location))   # direct compris (message modifié)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, bot.on_message))
     app.add_error_handler(bot.on_error)
     return bot
