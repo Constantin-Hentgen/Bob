@@ -25,7 +25,7 @@ COMMANDS = [
     ("memory", [], _("Ce que le coach sait de toi")),
     ("debrief", [], _("Débrief IA de ton dernier run")),
     ("review", [], _("Bilan IA de la semaine (prévu vs fait)")),
-    ("routes", ["parcours"], _("2-3 boucles de course autour de chez toi ou du boulot (carte + GPX)")),
+    ("routes", ["parcours"], _("2-3 boucles de course, de chez toi, du boulot ou d'où tu es (carte + GPX)")),
     ("newroute", [], _("Une boucle jamais courue : distance, route/nature/mixte, lieu (carte + GPX)")),
     ("meme", [], _("Un mème qui résume ta journée d'entraînement")),
     ("briefing", [], _("Briefing IA complet et ajustement du programme")),
@@ -52,6 +52,7 @@ HELP_TEXT = _("""🏃 *Salut, c'est Bob* 🤖
 /meme — un mème qui résume ta journée d'entraînement 😂
 /routes — 2 ou 3 boucles à la distance et au lieu de ta prochaine séance, là où tu ne croises personne : ni voitures, ni foule, ni vélos (carte + fichier GPX) ; /routes travail 8 nature pour choisir le lieu, la distance et le revêtement
 /newroute — une boucle jamais courue : /newroute 10 route bois de vincennes (distance, route / nature / mixte, lieu) ; ce qui manque, je te le demande
+📍 Pour partir d'où tu es : envoie-moi ta position (📎 → Position), je te propose des boucles ; elle sert 2 h, aussi à /routes et /newroute (« /routes ici » pour la demander)
 
 /help — cette aide
 
@@ -83,6 +84,7 @@ SURFACE_WORDS = {"route": "route", "routes": "route", "road": "route", "bitume":
                  "sentier": "nature", "sentiers": "nature", "mixte": "mixte", "mixed": "mixte", "mix": "mixte"}
 FILLER_WORDS = {"à", "a", "au", "aux", "en", "de", "du", "des", "vers", "près", "pres", "depuis", "autour", "dans", "sur",
                 "at", "near", "around", "in", "from", "to", "the"}
+HERE_PHRASES = {"ici", "d'ici", "d’ici", "position", "ma position", "here", "my location"}   # « pars d'où je suis »
 
 
 @dataclass
@@ -93,6 +95,7 @@ class RouteAsk:
     surface: str | None = None                      # route | nature | mixte
     query: str = ""                                 # lieu en texte libre, à géocoder
     session: dict | None = None                     # séance de l'agenda dont viennent le lieu ou la distance
+    here: bool = False                              # partir de la position partagée (lue au moment du tracé, jamais copiée ici)
 
 
 def parse_route_args(args: list[str], places: list[tuple[str, float, float]]) -> RouteAsk:
@@ -113,6 +116,8 @@ def parse_route_args(args: list[str], places: list[tuple[str, float, float]]) ->
     while words and words[0].casefold() in FILLER_WORDS:   # « à bois de vincennes » → « bois de vincennes »
         words.pop(0)
     ask.query = " ".join(words)
+    if ask.query.casefold() in HERE_PHRASES:
+        ask.query, ask.here = "", True
     return ask
 
 
@@ -158,10 +163,11 @@ def fill_from_session(ask: RouteAsk, places: list[tuple[str, float, float]], eve
     """Ce qui n'est pas donné vient de la prochaine séance : son lieu (connu, ou adresse à géocoder) et sa distance."""
     by_name = {name.casefold(): (name, lat, lon) for name, lat, lon in places}
     run = next_session(events, now)
-    if run and (ask.place is None or ask.km is None):
+    need_place = ask.place is None and not ask.query and not ask.here
+    if run and (need_place or ask.km is None):
         ask.session = run
         location = (run.get("location") or "").strip()
-        if ask.place is None and not ask.query and location:
+        if need_place and location:
             if location.casefold() in by_name:
                 ask.place = by_name[location.casefold()]
             else:

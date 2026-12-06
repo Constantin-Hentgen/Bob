@@ -110,8 +110,6 @@ MESSAGES: dict[str, str] = {
         'For memes I need a GIPHY key (GIPHY_API_KEY in the config) 😅',
     "J'ai pas trouvé de mème à la hauteur de ta journée 🥲 Réessaie ?":
         "Couldn't find a meme worthy of your day 🥲 Try again?",
-    'Il me faut tes lieux (WEATHER_LOCATIONS, ex. maison et travail) pour trouver des boucles 😅':
-        'I need your places (WEATHER_LOCATIONS, e.g. home and work) to find loops 😅',
     'Tu veux courir sur quoi ? 👟':
         'What do you want to run on? 👟',
     'Combien de km ? 📏':
@@ -160,8 +158,6 @@ MESSAGES: dict[str, str] = {
         'AI debrief of your last run',
     'Bilan IA de la semaine (prévu vs fait)':
         'AI weekly review (planned vs done)',
-    '2-3 boucles de course autour de chez toi ou du boulot (carte + GPX)':
-        '2-3 running loops around home or work (map + GPX)',
     'Une boucle jamais courue : distance, route/nature/mixte, lieu (carte + GPX)':
         "A loop you've never run: distance, road/trail/mixed, place (map + GPX)",
     "Un mème qui résume ta journée d'entraînement":
@@ -306,6 +302,18 @@ MESSAGES: dict[str, str] = {
         'avg HR {hr}',
     'Sortie':
         'Run',
-    "🏃 *Salut, c'est Bob* 🤖\nÉcris-moi simplement : « décale ma sortie de samedi », « je suis crevé, allège demain », « planifie ma semaine »…\n\n*Infos instantanées* (sans IA, gratuites)\n/plan — séances prévues sur 7 jours (/plan 14 pour 14 jours)\n/load — charge d'entraînement (TSB, ratio A/C) et volume\n/runs — tes 5 derniers runs\n/weather — prévisions par lieu\n/goals — tes objectifs et le compte à rebours\n/memory — ce que je sais de toi\n\n*Avec le coach* (IA)\n/debrief — débrief de ton dernier run\n/review — bilan de la semaine : prévu vs fait, forme, semaine prochaine\n/briefing — briefing complet, ajuste le programme dans l'agenda\n/meme — un mème qui résume ta journée d'entraînement 😂\n/routes — 2 ou 3 boucles à la distance et au lieu de ta prochaine séance, là où tu ne croises personne : ni voitures, ni foule, ni vélos (carte + fichier GPX) ; /routes travail 8 nature pour choisir le lieu, la distance et le revêtement\n/newroute — une boucle jamais courue : /newroute 10 route bois de vincennes (distance, route / nature / mixte, lieu) ; ce qui manque, je te le demande\n\n/help — cette aide\n\nTu peux aussi m'envoyer des *vocaux* 🎙️. Quand je propose un changement, des boutons te permettent de l'appliquer.\n\n_Automatique : débrief et ressenti après chaque run. Bob n'écrit jamais le premier sinon._":
-        "🏃 *Hi, it's Bob* 🤖\nJust text me: “move Saturday's run”, “I'm wiped, make tomorrow easier”, “plan my week”…\n\n*Instant info* (no AI, free)\n/plan — sessions planned for the next 7 days (/plan 14 for 14 days)\n/load — training load (TSB, A/C ratio) and volume\n/runs — your last 5 runs\n/weather — forecast per place\n/goals — your goals and the countdown\n/memory — what I know about you\n\n*With the coach* (AI)\n/debrief — debrief of your last run\n/review — weekly review: planned vs done, form, next week\n/briefing — full briefing, adjusts the plan in your calendar\n/meme — a meme that sums up your training day 😂\n/routes — 2 or 3 loops at your next session's distance and place, where you meet no one: no cars, no crowds, no bikes (map + GPX file); /routes work 8 trail to choose the place, distance and surface\n/newroute — a loop you've never run: /newroute 10 road central park (distance, road / trail / mixed, place); I'll ask for whatever is missing\n\n/help — this help\n\nYou can also send me *voice messages* 🎙️. When I suggest a change, buttons let you apply it.\n\n_Automatic: debrief and check-in after each run. Bob never writes first otherwise._",
+    'ta position':
+        'your location',
+    "ta position d'il y a {minutes} min":
+        'your location from {minutes} min ago',
+    '📍 Bien reçu !':
+        '📍 Got it!',
+    '📍 Envoyer ma position':
+        '📍 Send my location',
+    "Je pars d'où ? Envoie-moi ta position 📍":
+        'Where do I start from? Send me your location 📍',
+    "2-3 boucles de course, de chez toi, du boulot ou d'où tu es (carte + GPX)":
+        '2-3 running loops from home, work or wherever you are (map + GPX)',
+    "🏃 *Salut, c'est Bob* 🤖\nÉcris-moi simplement : « décale ma sortie de samedi », « je suis crevé, allège demain », « planifie ma semaine »…\n\n*Infos instantanées* (sans IA, gratuites)\n/plan — séances prévues sur 7 jours (/plan 14 pour 14 jours)\n/load — charge d'entraînement (TSB, ratio A/C) et volume\n/runs — tes 5 derniers runs\n/weather — prévisions par lieu\n/goals — tes objectifs et le compte à rebours\n/memory — ce que je sais de toi\n\n*Avec le coach* (IA)\n/debrief — débrief de ton dernier run\n/review — bilan de la semaine : prévu vs fait, forme, semaine prochaine\n/briefing — briefing complet, ajuste le programme dans l'agenda\n/meme — un mème qui résume ta journée d'entraînement 😂\n/routes — 2 ou 3 boucles à la distance et au lieu de ta prochaine séance, là où tu ne croises personne : ni voitures, ni foule, ni vélos (carte + fichier GPX) ; /routes travail 8 nature pour choisir le lieu, la distance et le revêtement\n/newroute — une boucle jamais courue : /newroute 10 route bois de vincennes (distance, route / nature / mixte, lieu) ; ce qui manque, je te le demande\n📍 Pour partir d'où tu es : envoie-moi ta position (📎 → Position), je te propose des boucles ; elle sert 2 h, aussi à /routes et /newroute (« /routes ici » pour la demander)\n\n/help — cette aide\n\nTu peux aussi m'envoyer des *vocaux* 🎙️. Quand je propose un changement, des boutons te permettent de l'appliquer.\n\n_Automatique : débrief et ressenti après chaque run. Bob n'écrit jamais le premier sinon._":
+        "🏃 *Hi, it's Bob* 🤖\nJust text me: “move Saturday's run”, “I'm wiped, make tomorrow easier”, “plan my week”…\n\n*Instant info* (no AI, free)\n/plan — sessions planned for the next 7 days (/plan 14 for 14 days)\n/load — training load (TSB, A/C ratio) and volume\n/runs — your last 5 runs\n/weather — forecast per place\n/goals — your goals and the countdown\n/memory — what I know about you\n\n*With the coach* (AI)\n/debrief — debrief of your last run\n/review — weekly review: planned vs done, form, next week\n/briefing — full briefing, adjusts the plan in your calendar\n/meme — a meme that sums up your training day 😂\n/routes — 2 or 3 loops at your next session's distance and place, where you meet no one: no cars, no crowds, no bikes (map + GPX file); /routes work 8 trail to choose the place, distance and surface\n/newroute — a loop you've never run: /newroute 10 road central park (distance, road / trail / mixed, place); I'll ask for whatever is missing\n📍 To start from where you are: send me your location (📎 → Location) and I'll suggest loops; it lasts 2 h, also for /routes and /newroute (“/routes here” to ask for it)\n\n/help — this help\n\nYou can also send me *voice messages* 🎙️. When I suggest a change, buttons let you apply it.\n\n_Automatic: debrief and check-in after each run. Bob never writes first otherwise._",
 }

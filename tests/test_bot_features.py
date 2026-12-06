@@ -1,5 +1,6 @@
 """Nouveaux runs (débrief + ressenti), boutons de proposition, objectifs, bilan hebdo, commandes Telegram."""
 import asyncio
+import datetime
 
 from types import SimpleNamespace as NS
 
@@ -127,7 +128,6 @@ def test_check_new_activity_retries_when_telegram_fails(tmp_path, monkeypatch):
 
 # --- Commandes ---------------------------------------------------------------
 
-import datetime  # noqa: E402
 
 from bob import coaching, commands  # noqa: E402
 from bob.formatting import md_unescape  # noqa: E402
@@ -688,6 +688,107 @@ def test_newroute_unknown_place_says_so(tmp_path, monkeypatch, dora):
     message = NS(text="", chat=NS(send_action=_noop))
     asyncio.run(b.on_new_route(NS(message=message, effective_chat=NS(id=42)), NS(args=["8", "nature", "lac", "imaginaire"])))
     assert any("« lac imaginaire »" in t for t, _ in b.sent)
+
+
+# --- Boucles depuis la position partagée (#97) ----------------------------------
+
+
+def _location_setup(tmp_path, monkeypatch, places=(), events=()):
+    b, store = _bot(tmp_path, monkeypatch)
+    monkeypatch.setattr(info, "settings", NS(weather_locations=list(places), dreeve_enabled=False, language="fr"))
+    monkeypatch.setattr(info.cs, "list_events", lambda a, b: (list(events), 0))
+    replies = []
+
+    async def reply_text(text, reply_markup=None, **kw):
+        replies.append((text, reply_markup))
+
+    async def nothing(*a, **kw):
+        pass
+
+    message = NS(reply_text=reply_text, reply_photo=nothing, reply_document=nothing, reply_media_group=nothing,
+                 text="", chat=NS(send_action=_noop))
+
+    ids = []
+
+    def share(lat=45.0, lon=5.0, age=datetime.timedelta(), edited=False, message_id=None):
+        at = datetime.datetime.now(datetime.UTC) - age
+        if message_id is None:
+            message_id = ids[-1] if edited else len(ids) + 1
+        ids.append(message_id)
+        msg = NS(**vars(message), location=NS(latitude=lat, longitude=lon), date=at, edit_date=at if edited else None,
+                 message_id=message_id)
+        asyncio.run(b.on_location(NS(effective_message=msg, message=None if edited else msg,
+                                     edited_message=msg if edited else None, effective_chat=NS(id=42)), None))
+
+    def command(name, *args):
+        asyncio.run(getattr(b, name)(NS(message=message, effective_chat=NS(id=42)), NS(args=list(args))))
+
+    def click(label):
+        q = FakeQuery(dict(_buttons(replies[-1][1]))[label])
+        q.message = message
+        asyncio.run(b.on_button(NS(callback_query=q, effective_chat=NS(id=42), effective_message=None, message=None), None))
+
+    return b, store, NS(share=share, command=command, click=click, replies=replies)
+
+
+def test_a_shared_location_proposes_loops_from_there_without_any_configured_place(tmp_path, monkeypatch, dora):
+    run = {"summary": "🏃 Footing 7 km", "location": "Parc de Sceaux", "start": "2099-01-01T09:00:00+01:00",
+           "end": "2099-01-01T10:00:00+01:00"}
+    b, store, t = _location_setup(tmp_path, monkeypatch, events=[run])
+    t.share(45.0, 5.0)
+    assert t.replies[-1][0].startswith("Tu veux courir sur quoi")      # distance : celle de la séance
+    t.click("🌲 Nature")
+    (request,) = dora.requests
+    assert request["start"] == {"lat": 45.0, "lon": 5.0} and "place" not in request
+    assert (request["distance_km"], request["surface"], request["count"], request["never_done"]) == (7.0, "unpaved", 3, False)
+    assert any("depuis ta position" in text for text, _ in b.sent)
+    assert "45.0" not in str(store.state)   # ni mémoire ni fichier
+
+
+def test_live_location_updates_only_refresh_the_position(tmp_path, monkeypatch, dora):
+    _, _, t = _location_setup(tmp_path, monkeypatch, places=[("Maison", 48.8, 2.3)])
+    t.share(45.0, 5.0, age=datetime.timedelta(minutes=10))
+    asked = len(t.replies)
+    t.share(45.5, 5.5, edited=True)
+    assert len(t.replies) == asked and not dora.requests               # aucune nouvelle proposition
+    t.command("on_routes")
+    assert dora.requests[-1]["start"] == {"lat": 45.5, "lon": 5.5}     # dernière position, avant le lieu configuré
+    t.command("on_routes", "maison")
+    assert dora.requests[-1]["start"] == {"lat": 48.8, "lon": 2.3}     # un lieu demandé l'emporte
+
+
+def test_an_expired_location_is_never_reused(tmp_path, monkeypatch, dora):
+    b, _, t = _location_setup(tmp_path, monkeypatch, places=[("Maison", 48.8, 2.3)])
+    t.share(age=info.POSITION_TTL + datetime.timedelta(minutes=1))
+    t.command("on_routes")
+    assert dora.requests[-1]["start"] == {"lat": 48.8, "lon": 2.3}
+    t.command("on_new_route", "ici", "8", "route")
+    text, markup = b.sent[-1]
+    assert text.startswith("Je pars d'où") and markup.keyboard[0][0].request_location
+    t.share(44.0, 4.0)                                                 # la demande en attente reprend
+    assert dora.requests[-1]["start"] == {"lat": 44.0, "lon": 4.0}
+    assert (dora.requests[-1]["distance_km"], dora.requests[-1]["never_done"]) == (8.0, True)
+    assert any(isinstance(m, info.ReplyKeyboardRemove) for _, m in b.sent)
+
+
+def test_a_late_button_does_not_use_an_expired_location(tmp_path, monkeypatch, dora):
+    b, _, t = _location_setup(tmp_path, monkeypatch)
+    t.share()
+    t.click("🛣️ Route")
+    b._position = (45.0, 5.0, datetime.datetime.now(datetime.UTC) - info.POSITION_TTL * 2, 1)
+    t.click("10 km")
+    assert not dora.requests and b.sent[-1][0].startswith("Je pars d'où")
+
+
+def test_an_older_live_location_and_an_abandoned_request_are_ignored(tmp_path, monkeypatch, dora):
+    b, _, t = _location_setup(tmp_path, monkeypatch, places=[("Maison", 48.8, 2.3)])
+    t.command("on_new_route", "ici", "8", "route")
+    t.command("on_routes", "maison")                                   # abandonne la demande qui attendait
+    t.share(45.0, 5.0, message_id=10)                                  # direct
+    t.share(46.0, 6.0, message_id=11)                                  # puis un point choisi
+    t.share(45.1, 5.1, edited=True, message_id=10)
+    assert b._position[:2] == (46.0, 6.0)
+    assert len(dora.requests) == 1 and t.replies[-1][0].startswith("Tu veux courir sur quoi")
 
 
 # --- Journal alimentaire fiable (#44) -------------------------------------------

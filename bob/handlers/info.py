@@ -6,7 +6,8 @@ import datetime
 import logging
 from types import SimpleNamespace
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaDocument, InputMediaPhoto, Update
+from telegram import (InlineKeyboardButton, InlineKeyboardMarkup, InputMediaDocument, InputMediaPhoto, KeyboardButton,
+                      ReplyKeyboardMarkup, ReplyKeyboardRemove, Update)
 from telegram.ext import ContextTypes
 
 from .. import agent, commands, dreeve, weather
@@ -25,6 +26,9 @@ ROUTE_KM_CHOICES = (5, 8, 10, 12, 15)
 SURFACE_LABELS = {"route": _("🛣️ Route"), "nature": _("🌲 Nature"), "mixte": _("🔀 Mixte")}
 SURFACES = {"route": "paved", "nature": "unpaved", "mixte": "mixed"}   # mots de Bob → surface de Dora
 NEVER_DONE_MIN = 0.8   # « jamais faite » : au moins 80 % hors des anciens tracés (sinon Dora renvoie la plus nouvelle)
+POSITION_TTL = datetime.timedelta(hours=2)        # au-delà, une position partagée n'est plus utilisée
+POSITION_WAIT = datetime.timedelta(minutes=15)    # délai pour répondre au bouton « envoyer ma position »
+POSITION_AGE_SHOWN_MIN = 5                        # au-delà, Bob dit de quand date la position utilisée
 
 
 class InfoMixin:
@@ -90,12 +94,56 @@ class InfoMixin:
     def _route_asks(self) -> dict:
         return self.__dict__.setdefault("_route_asks_store", {})
 
-    async def _route_flow(self, message, ask: "commands.RouteAsk", never_done: bool, filled: bool = False) -> None:
-        """Complète la demande (agenda, puis boutons pour le revêtement et la distance), puis envoie les boucles."""
-        if not settings.weather_locations:
-            await self._push(_("Il me faut tes lieux (WEATHER_LOCATIONS, ex. maison et travail) pour trouver des boucles 😅"))
+    def _recent_position(self) -> tuple[float, float, datetime.datetime, int] | None:
+        """Dernière position partagée (lat, lon, quand, id du message) si elle est encore fraîche. Gardée en mémoire vive seulement :
+        ni fichier, ni souvenirs, ni journaux."""
+        position = self.__dict__.get("_position")
+        if position and datetime.datetime.now(datetime.UTC) - position[2] > POSITION_TTL:
+            position = self.__dict__["_position"] = None
+        return position
+
+    async def on_location(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Position partagée : on la retient et on propose des boucles (ou on reprend la demande qui l'attendait).
+        Les mises à jour d'une position en direct (message modifié) ne font que la rafraîchir."""
+        message = update.effective_message
+        if not message or not message.location or not await self._authorized(update):
             return
+        at = message.edit_date or message.date
+        previous = self.__dict__.get("_position")
+        if not previous or message.message_id >= previous[3]:   # un direct plus ancien n'écrase pas un point envoyé après
+            self._position = (message.location.latitude, message.location.longitude, at, message.message_id)
+        if update.edited_message is not None:
+            return
+        pending = self.__dict__.pop("_awaiting_position", None)
+        if pending:
+            await self._push(_("📍 Bien reçu !"), ReplyKeyboardRemove())
+        if not self._recent_position():   # message resté en attente pendant une longue coupure
+            return
+        if pending and datetime.datetime.now(datetime.UTC) - pending[3] <= POSITION_WAIT:
+            ask, never_done, ask_missing, __ = pending
+            ask.here, ask.place, ask.query = True, None, ""
+            await self._route_flow(message, ask, never_done, filled=True, ask_missing=ask_missing)
+        else:
+            await self._route_flow(message, commands.RouteAsk(here=True), never_done=False, ask_missing=True)
+
+    async def _ask_position(self, ask: "commands.RouteAsk", never_done: bool, ask_missing: bool) -> None:
+        """Un bot ne peut pas lire la position : bouton Telegram « envoyer ma position », la demande attend la réponse."""
+        self._awaiting_position = (ask, never_done, ask_missing, datetime.datetime.now(datetime.UTC))
+        button = KeyboardButton(_("📍 Envoyer ma position"), request_location=True)
+        await self._push(_("Je pars d'où ? Envoie-moi ta position 📍"),
+                         ReplyKeyboardMarkup([[button]], resize_keyboard=True, one_time_keyboard=True))
+
+    async def _route_flow(self, message, ask: "commands.RouteAsk", never_done: bool, filled: bool = False,
+                          ask_missing: bool | None = None) -> None:
+        """Complète la demande (départ, agenda, puis boutons pour le revêtement et la distance), puis envoie les boucles.
+
+        Départ : lieu demandé, sinon position partagée récente, sinon lieu de la séance, sinon premier lieu connu.
+        `ask_missing` : demander par boutons ce qui manque (par défaut pour /newroute seulement)."""
+        ask_missing = never_done if ask_missing is None else ask_missing
         if not filled:
+            self.__dict__.pop("_awaiting_position", None)   # une nouvelle demande remplace celle qui attendait
+            if not ask.place and not ask.query and self._recent_position():
+                ask.here = True
             now = datetime.datetime.now(TZ)
             day = now.replace(hour=0, minute=0, second=0, microsecond=0)
             try:   # la prochaine séance de la semaine à venir
@@ -104,10 +152,15 @@ class InfoMixin:
             except Exception:
                 events = []
             ask = commands.fill_from_session(ask, settings.weather_locations, events, now)
+        nowhere = not (ask.place or ask.query or settings.weather_locations)
+        if (ask.here or nowhere) and not self._recent_position():   # aussi quand elle a expiré avant un clic
+            await self._ask_position(ask, never_done, ask_missing)
+            return
+        ask.here = ask.here or nowhere
         asks = self._route_asks()
-        if never_done and (ask.surface is None or ask.km is None):   # /routes garde ses valeurs par défaut
+        if ask_missing and (ask.surface is None or ask.km is None):   # /routes garde ses valeurs par défaut
             token = str(max((int(k) for k in asks), default=0) + 1)
-            asks[token] = ask
+            asks[token] = (ask, never_done, ask_missing)
             while len(asks) > 20:   # quelques demandes en attente au plus
                 asks.pop(next(iter(asks)))
             if ask.surface is None:
@@ -124,7 +177,7 @@ class InfoMixin:
 
     async def _on_route_button(self, update: Update, kind: str, token: str, value: str) -> None:
         query = update.callback_query
-        ask = self._route_asks().pop(token, None)
+        ask, never_done, ask_missing = self._route_asks().pop(token, (None, False, False))
         if ask is None:
             await query.answer(_("Demande expirée, relance /newroute"))
             return
@@ -139,23 +192,31 @@ class InfoMixin:
             await query.edit_message_text(f"{query.message.text} → {label}")
         except Exception:
             logger.debug("Choix de boucle : message non modifié", exc_info=True)
-        await self._route_flow(query.message, ask, never_done=True, filled=True)
+        await self._route_flow(query.message, ask, never_done, filled=True, ask_missing=ask_missing)
 
     async def _send_routes(self, message, ask: "commands.RouteAsk", never_done: bool) -> None:
         """Boucles autour du lieu demandé, tracées par Dora : un album de cartes, puis un album de fichiers GPX."""
         typing = asyncio.create_task(self._keep_typing(SimpleNamespace(effective_chat=message.chat)))
-        home = settings.weather_locations[0]
-        name = home[0]
+        home = settings.weather_locations[0] if settings.weather_locations else None
+        position = self._recent_position()
+        name = ""
         km = ask.km if ask.km is not None else commands.DEFAULT_ROUTE_KM
         surface = ask.surface or "mixte"
         request = {"distance_km": km, "count": 1 if never_done else 3, "surface": SURFACES[surface],
                    "never_done": never_done, "lang": settings.language}
-        if ask.place:
+        if ask.here:
+            request["start"] = {"lat": position[0], "lon": position[1]}
+            minutes = int((datetime.datetime.now(datetime.UTC) - position[2]).total_seconds() // 60)
+            name = (_("ta position") if minutes < POSITION_AGE_SHOWN_MIN
+                    else _("ta position d'il y a {minutes} min").format(minutes=minutes))
+        elif ask.place:
             name, request["start"] = ask.place[0], {"lat": ask.place[1], "lon": ask.place[2]}
-        elif ask.query:   # Dora trouve le lieu, de préférence près de chez l'athlète
-            request["place"], request["near"] = ask.query, {"lat": home[1], "lon": home[2]}
+        elif ask.query:   # Dora trouve le lieu, de préférence près d'où est l'athlète, sinon de chez lui
+            name, request["place"] = ask.query, ask.query
+            if near := position[:2] if position else home[1:] if home else None:
+                request["near"] = {"lat": near[0], "lon": near[1]}
         else:
-            request["start"] = {"lat": home[1], "lon": home[2]}
+            name, request["start"] = home[0], {"lat": home[1], "lon": home[2]}
         try:
             runs = await asyncio.to_thread(dreeve.get_all_runs) if never_done and settings.dreeve_enabled else []
             request["avoid_tracks"] = [r["encodedPolyline"] for r in runs if r.get("encodedPolyline")]
@@ -168,8 +229,11 @@ class InfoMixin:
             await self._push(_("Je trouve pas « {place} » sur la carte 🤔 Essaie avec la ville, "
                                "genre « bois de vincennes paris »").format(place=ask.query))
             return
-        except Exception:
-            logger.exception("Boucles en échec")
+        except Exception as e:
+            if ask.here:   # le détail d'une erreur peut reprendre les coordonnées : jamais dans les journaux
+                logger.error(f"Boucles en échec depuis la position partagée : {type(e).__name__} {getattr(e, 'status', '')}")
+            else:
+                logger.exception("Boucles en échec")
             result = None
         finally:
             typing.cancel()
@@ -177,7 +241,7 @@ class InfoMixin:
         if not loops:
             await self._push(_("J'ai pas réussi à tracer de boucle là, réessaie dans un moment 🥲"))
             return
-        if result.place:
+        if result.place and not ask.here:
             name = result.place.name
         kind = {"route": _(" sur route"), "nature": _(" nature"), "mixte": ""}[surface]
         if never_done and loops[0].novelty is not None and loops[0].novelty < NEVER_DONE_MIN:
